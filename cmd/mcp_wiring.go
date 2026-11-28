@@ -4,29 +4,35 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/gem-scribe/internal/asr"
 	"github.com/nlink-jp/gem-scribe/internal/config"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/job"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/tools"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workdir"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/workspace"
 	"github.com/nlink-jp/gem-scribe/internal/transcript"
 )
+
+// requiredHint is this server's sentence for work_dir_required: why the
+// directory has to be one the caller can read back.
+const requiredHint = "Results come back as paths, and a path you cannot open is worth nothing."
 
 // newToolDeps assembles what every tool shares. It is the only place
 // tools.Deps is built, which is what makes the work-directory resolver below
 // impossible for a tool added later to forget: no tool constructs a Resolver
 // of its own, they all read Deps.WorkDir.
 //
-// ctx is the server-lifetime context: a transcription outlives the tool call
-// that started it but must stop on shutdown.
-func newToolDeps(ctx context.Context, cfg *config.Config) *tools.Deps {
+// A transcription outlives the tool call that started it, and stops when the
+// server does: serve.Run stops the job manager on the way out.
+func newToolDeps(cfg *config.Config) *tools.Deps {
 	wd := workDirResolver()
 	return &tools.Deps{
 		WS:         workspace.NewManager(wd.CheckBeneath),
 		WorkDir:    wd,
 		Transcribe: newMCPTranscriber(cfg),
-		Jobs:       job.NewManager(ctx),
+		Jobs:       tools.NewJobs(),
 	}
 }
 
@@ -41,7 +47,11 @@ func newToolDeps(ctx context.Context, cfg *config.Config) *tools.Deps {
 // its own credentials-adjacent configuration — and read that configuration
 // back out as workspace contents — on a model's say-so.
 func workDirResolver() workdir.Resolver {
-	return workdir.NewResolver(serverOwnedDirs()...)
+	var protected []pathguard.Place
+	for _, d := range serverOwnedDirs() {
+		protected = append(protected, pathguard.ServerDir(d, ""))
+	}
+	return workdir.New(pgwd.Options{Protected: protected, RequiredHint: requiredHint})
 }
 
 // serverOwnedDirs lists this server's own config and state directories.

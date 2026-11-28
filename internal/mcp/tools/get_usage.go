@@ -5,7 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 
-	"github.com/nlink-jp/gem-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
 )
 
 // usageMarkdown is the client-neutral operating manual returned by get_usage.
@@ -30,21 +30,15 @@ const Instructions = "gem-scribe transcribes recordings with Vertex AI's dedicat
 	"first transcription to learn the workspace model, the transcribe arguments, the job lifecycle, the " +
 	"meaning of the warning field, and the error recovery table."
 
-func registerGetUsage(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+func registerGetUsage(ms *mcptool.Server, d *Deps) error {
+	return mcptool.AddNoArgs(ms, mcptool.Tool{
 		Name: "get_usage",
 		Description: "Return this server's operating manual (markdown): the workspace model and work_dir, " +
 			"the transcribe arguments, the async job lifecycle (transcribe -> job_id -> check_job), how " +
 			"transcripts are returned, what the warning field means, and the error recovery table. " +
 			"Call it once before your first transcription.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct{}
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
-		return mcpserver.RawResult{
-			Content: []mcpserver.ContentBlock{{Type: "text", Text: usageMarkdown}},
-		}, nil
+	}, func(context.Context) (any, error) {
+		return mcptool.Text(usageMarkdown), nil
 	})
 }

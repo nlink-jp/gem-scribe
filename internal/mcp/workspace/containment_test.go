@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
 )
 
@@ -37,7 +39,7 @@ func TestEnsureUnderRefusesLinkedWorkspaceDir(t *testing.T) {
 	if err == nil {
 		t.Fatalf("EnsureUnder on a linked workspace dir succeeded: base=%q", w.BaseDir)
 	}
-	if !errors.Is(err, toolerr.New(toolerr.CodePathNotAllowed, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodePathNotAllowed, "")) {
 		t.Errorf("err = %v, want path_not_allowed", err)
 	}
 	if !strings.Contains(err.Error(), "proj") {

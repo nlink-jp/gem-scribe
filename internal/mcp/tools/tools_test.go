@@ -11,11 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool/job"
+	"github.com/nlink-jp/mcptool/tooltest"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/gem-scribe/internal/asr"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/job"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/mcpserver"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workdir"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/workspace"
 	"github.com/nlink-jp/gem-scribe/internal/transcript"
 )
@@ -57,14 +63,14 @@ func sampleTranscript() transcript.Result {
 }
 
 type harness struct {
-	srv   *mcpserver.Server
+	ms    *mcptool.Server
+	cl    *client.Client
 	fake  *fakeTranscriber
 	root  string
 	audio string
-	// jobs and cancelJobs are the job manager and its ctx's cancel, as the
-	// server holds them.
-	jobs       *job.Manager
-	cancelJobs context.CancelFunc
+	// jobs is the job manager, as the server holds it; Stop is what the
+	// server does on its way out.
+	jobs *job.Manager[Progress]
 }
 
 func newHarness(t *testing.T) *harness {
@@ -79,33 +85,55 @@ func newHarness(t *testing.T) *harness {
 	if err := os.WriteFile(audio, []byte("not really audio"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return newHarnessWith(t, root, audio, testResolver(t))
+}
 
+// newHarnessWith serves the tools over a pipe with the resolver given.
+func newHarnessWith(t *testing.T, root, audio string, resolver workdir.Resolver) *harness {
+	t.Helper()
+	ms, fake, jobs := buildServer(t, resolver)
+	cl := tooltest.Open(t, func(testing.TB) *mcptool.Server { return ms })
+	return &harness{ms: ms, cl: cl, fake: fake, root: root, audio: audio, jobs: jobs}
+}
+
+// buildServer is the server with every tool registered over a fake
+// transcriber. A server is served once, so each open builds its own.
+func buildServer(t testing.TB, resolver workdir.Resolver) (*mcptool.Server, *fakeTranscriber, *job.Manager[Progress]) {
+	t.Helper()
 	fake := &fakeTranscriber{result: sampleTranscript()}
-	srv := mcpserver.New("gem-scribe", "test", nil, nil)
-	resolver := workdir.NewResolver(t.TempDir())
-	jobCtx, cancelJobs := context.WithCancel(context.Background())
-	t.Cleanup(cancelJobs)
-	jobs := job.NewManager(jobCtx)
-	Register(srv, &Deps{
+	ms, err := mcptool.New(mcptool.Info{Name: "gem-scribe", Version: "test", Instructions: Instructions}, mcptool.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := NewJobs()
+	t.Cleanup(jobs.Stop)
+	if err := Register(ms, &Deps{
 		WS:         workspace.NewManager(resolver.CheckBeneath),
 		WorkDir:    resolver,
 		Transcribe: fake,
 		Jobs:       jobs,
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// The floor under every per-tool loop: with no tools registered, each
 	// contract would pass without having examined anything.
-	if len(srv.Tools()) == 0 {
+	if len(ms.Tools()) == 0 {
 		t.Fatal("no tools are registered, so every per-tool contract would pass without examining one")
 	}
-	return &harness{srv: srv, fake: fake, root: root, audio: audio, jobs: jobs, cancelJobs: cancelJobs}
+	return ms, fake, jobs
+}
+
+// testResolver protects a server directory of its own, as the server does.
+func testResolver(t testing.TB) workdir.Resolver {
+	return workdir.New(pgwd.Options{Protected: []pathguard.Place{pathguard.ServerDir(t.TempDir(), "")}})
 }
 
 func (h *harness) call(t *testing.T, name string, args string) (any, error) {
 	t.Helper()
 	// transcribe takes the caller's work directory on every call
 	// (organization ADR-021). Tests that are not about it say nothing, and
-	// the harness supplies the one it prepared; tests that are about it drive
-	// h.srv.Call directly.
+	// the harness supplies the one it prepared; tests that are about it use
+	// h.raw.
 	if name == "transcribe" && !strings.Contains(args, "work_dir") {
 		rest := strings.TrimPrefix(args, "{")
 		sep := ","
@@ -114,7 +142,41 @@ func (h *harness) call(t *testing.T, name string, args string) (any, error) {
 		}
 		args = `{"work_dir":` + strconv.Quote(h.root) + sep + rest
 	}
-	return h.srv.Call(context.Background(), name, json.RawMessage(args))
+	return h.raw(t, name, json.RawMessage(args))
+}
+
+// raw calls the tool through the protocol with args as given.
+func (h *harness) raw(t *testing.T, name string, args json.RawMessage) (any, error) {
+	t.Helper()
+	return h.callMeta(t, name, args, nil)
+}
+
+// callMeta calls the tool with a request _meta. It returns the answer's JSON
+// value (or its text, when the answer is not JSON) or the structured tool
+// error.
+func (h *harness) callMeta(t *testing.T, name string, args json.RawMessage, meta map[string]any) (any, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := h.cl.CallTool(ctx, name, args, meta)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if e, ok := tooltest.ToolError(res); ok {
+		return nil, e
+	}
+	if len(res.Content) != 1 {
+		t.Fatalf("%s: %d content blocks", name, len(res.Content))
+	}
+	var block struct{ Text string }
+	if err := json.Unmarshal(res.Content[0], &block); err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if json.Unmarshal([]byte(block.Text), &v) != nil {
+		return block.Text, nil
+	}
+	return v, nil
 }
 
 // await polls check_job the way a client does, until the job leaves the queue.
@@ -128,7 +190,7 @@ func (h *harness) await(t *testing.T, jobID string) map[string]any {
 		}
 		status := toMap(t, out)
 		switch status["state"] {
-		case "done", "error":
+		case "done", "failed", "cancelled":
 			return status
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -168,16 +230,60 @@ func submit(t *testing.T, h *harness, args string) string {
 // is waiting for it (server-migration §5).
 func TestTranscribe_ACancelledJobWritesNothing(t *testing.T) {
 	h := newHarness(t)
-	h.fake.afterTranscribe = h.cancelJobs
-	if _, err := h.call(t, "transcribe", `{"audio":"meeting.m4a"}`); err != nil {
-		t.Fatalf("transcribe: %v", err)
-	}
+	h.fake.afterTranscribe = h.jobs.Stop
+	id := submit(t, h, `{"audio":"meeting.m4a"}`)
 	if !h.jobs.Wait(5 * time.Second) {
 		t.Fatal("the cancelled job did not end")
 	}
 	left, _ := filepath.Glob(filepath.Join(h.root, "default", "output", "*"))
 	if len(left) != 0 {
 		t.Errorf("a cancelled job wrote %v", left)
+	}
+	// It reads cancelled, not failed (ADR-0006), with the reason.
+	status := h.await(t, id)
+	failure := toMap(t, status["error"])
+	if status["state"] != "cancelled" || !strings.Contains(failure["message"].(string), "shut down while it ran") {
+		t.Errorf("status = %v", status)
+	}
+}
+
+// A transcriber that panics fails its job; the server and the next job go on
+// (mcptool/job recovers it; ADR-0006).
+func TestTranscribe_APanicFailsTheJobOnly(t *testing.T) {
+	h := newHarness(t)
+	h.fake.afterTranscribe = func() { panic("boom") }
+	status := h.await(t, submit(t, h, `{"audio":"meeting.m4a"}`))
+	failure := toMap(t, status["error"])
+	if status["state"] != "failed" || failure["code"] != toolerr.CodeTranscribeFailed {
+		t.Fatalf("status = %v", status)
+	}
+	h.fake.afterTranscribe = nil
+	if status := h.await(t, submit(t, h, `{"audio":"meeting.m4a"}`)); status["state"] != "done" {
+		t.Errorf("the next job: %v", status)
+	}
+}
+
+// Beyond 128 live jobs a transcription is refused at once rather than left
+// waiting, and after the server stops none is taken (ADR-0006).
+func TestTranscribe_TooManyJobsAndShuttingDown(t *testing.T) {
+	h := newHarness(t)
+	release := make(chan struct{})
+	h.fake.afterTranscribe = func() { <-release }
+	for i := 0; i < 128; i++ {
+		submit(t, h, `{"audio":"meeting.m4a"}`)
+	}
+	_, err := h.call(t, "transcribe", `{"audio":"meeting.m4a"}`)
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeTooManyJobs {
+		t.Errorf("the 129th: %v, want %s", err, toolerr.CodeTooManyJobs)
+	}
+	close(release)
+	h.jobs.Stop()
+	if !h.jobs.Wait(10 * time.Second) {
+		t.Fatal("the jobs did not end")
+	}
+	if _, err := h.call(t, "transcribe", `{"audio":"meeting.m4a"}`); !errors.As(err, &te) || te.Code != toolerr.CodeShuttingDown {
+		t.Errorf("after stopping: %v, want %s", err, toolerr.CodeShuttingDown)
 	}
 }
 
@@ -248,7 +354,7 @@ func TestTranscribe_Rejections(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a rejection")
 			}
-			var te *toolerr.Error
+			var te *mcptool.Error
 			if !errors.As(err, &te) {
 				t.Fatalf("error is not structured: %v", err)
 			}
@@ -267,7 +373,7 @@ func TestTranscribe_RejectsUnsupportedContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := h.call(t, "transcribe", `{"audio":"clip.mkv"}`)
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeUnsupportedFormat {
 		t.Fatalf("err = %v, want unsupported_format", err)
 	}
@@ -281,7 +387,7 @@ func TestTranscribe_FailureIsReportedWithACode(t *testing.T) {
 	h.fake.err = asr.ErrSafetyBlock
 
 	status := h.await(t, submit(t, h, `{"audio":"meeting.m4a"}`))
-	if status["state"] != "error" {
+	if status["state"] != "failed" {
 		t.Fatalf("job should have failed: %v", status)
 	}
 	failure := toMap(t, status["error"])
@@ -293,7 +399,7 @@ func TestTranscribe_FailureIsReportedWithACode(t *testing.T) {
 func TestCheckJob_UnknownID(t *testing.T) {
 	h := newHarness(t)
 	_, err := h.call(t, "check_job", `{"job_id":"nope"}`)
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeJobNotFound {
 		t.Fatalf("err = %v, want job_not_found", err)
 	}
@@ -305,8 +411,7 @@ func TestGetUsage_ReturnsTheManual(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get_usage: %v", err)
 	}
-	raw, ok := out.(mcpserver.RawResult)
-	if !ok || len(raw.Content) == 0 || !strings.Contains(raw.Content[0].Text, "workspace") {
+	if text, ok := out.(string); !ok || !strings.Contains(text, "workspace") {
 		t.Errorf("unexpected usage result: %#v", out)
 	}
 }
@@ -326,7 +431,7 @@ func TestClassify(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var te *toolerr.Error
+			var te *mcptool.Error
 			if !errors.As(classify(tt.err), &te) {
 				t.Fatalf("classify did not produce a structured error for %v", tt.err)
 			}
@@ -338,8 +443,8 @@ func TestClassify(t *testing.T) {
 
 	// An error that already carries a code keeps it rather than being
 	// re-classified into something vaguer.
-	original := toolerr.New(toolerr.CodeInputNotFound, "gone")
-	var te *toolerr.Error
+	original := mcptool.NewError(toolerr.CodeInputNotFound, "gone")
+	var te *mcptool.Error
 	if !errors.As(classify(original), &te) || te.Code != toolerr.CodeInputNotFound {
 		t.Error("classify overwrote an existing structured code")
 	}
@@ -403,7 +508,7 @@ func TestTranscribe_RefusesARecordingInACredentialLocation(t *testing.T) {
 
 	h := newHarness(t)
 	_, err := h.call(t, "transcribe", `{"audio":`+strconv.Quote(secret)+`}`)
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodePathNotAllowed {
 		t.Errorf("err = %v, want path_not_allowed", err)
 	}

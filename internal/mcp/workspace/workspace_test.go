@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
 )
 
@@ -27,7 +29,7 @@ func TestValidateID(t *testing.T) {
 func TestResolveInsideRejectsEscape(t *testing.T) {
 	w := &Workspace{ID: "x", BaseDir: t.TempDir()}
 	for _, rel := range []string{"../secret", "..", "/etc/passwd", ""} {
-		if _, err := w.ResolveInside(rel); !errors.Is(err, toolerr.New(toolerr.CodePathNotAllowed, "")) {
+		if _, err := w.ResolveInside(rel); !errors.Is(err, mcptool.NewError(toolerr.CodePathNotAllowed, "")) {
 			t.Errorf("ResolveInside(%q) = %v, want path_not_allowed", rel, err)
 		}
 	}
@@ -62,7 +64,7 @@ func TestEnsureUnderWorkDir(t *testing.T) {
 
 func TestEnsureUnderRejectsRelativeWorkDir(t *testing.T) {
 	m := NewManager(allowAll)
-	if _, err := m.EnsureUnder("relative/dir", "proj"); !errors.Is(err, toolerr.New(toolerr.CodeWorkDirInvalid, "")) {
+	if _, err := m.EnsureUnder("relative/dir", "proj"); !errors.Is(err, mcptool.NewError(toolerr.CodeWorkDirInvalid, "")) {
 		t.Errorf("relative work_dir: %v, want work_dir_invalid", err)
 	}
 }
@@ -96,7 +98,7 @@ func TestVerifyRegularSymlinkRejected(t *testing.T) {
 		t.Errorf("regular file: %v", err)
 	}
 	// A missing file is input_not_found (not path_not_allowed).
-	if err := w.VerifyRegular("nope.png"); !errors.Is(err, toolerr.New(toolerr.CodeInputNotFound, "")) {
+	if err := w.VerifyRegular("nope.png"); !errors.Is(err, mcptool.NewError(toolerr.CodeInputNotFound, "")) {
 		t.Errorf("missing input: %v, want input_not_found", err)
 	}
 	// A symlink pointing outside the workspace is refused.
@@ -108,7 +110,7 @@ func TestVerifyRegularSymlinkRejected(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.VerifyRegular("evil.png"); !errors.Is(err, toolerr.New(toolerr.CodePathNotAllowed, "")) {
+	if err := w.VerifyRegular("evil.png"); !errors.Is(err, mcptool.NewError(toolerr.CodePathNotAllowed, "")) {
 		t.Errorf("symlink input: %v, want path_not_allowed", err)
 	}
 }
@@ -126,7 +128,7 @@ func TestReadFileSymlinkEscapeRejected(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(w.BaseDir, "link.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.ReadFile("link.txt"); !errors.Is(err, toolerr.New(toolerr.CodePathNotAllowed, "")) {
+	if _, err := w.ReadFile("link.txt"); !errors.Is(err, mcptool.NewError(toolerr.CodePathNotAllowed, "")) {
 		t.Errorf("read through escaping symlink: %v, want path_not_allowed", err)
 	}
 }

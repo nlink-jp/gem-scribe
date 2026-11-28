@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/nlink-jp/mcp"
 	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool/serve"
 
 	"github.com/nlink-jp/gem-scribe/internal/mcp/tools"
 )
@@ -51,10 +54,10 @@ func TestASignalEndsTheMCPServer(t *testing.T) {
 	inR, inW := io.Pipe()
 	defer func() { _ = inW.Close() }()
 	isolateMCP(t, inR)
-	orig := notifyContext
-	t.Cleanup(func() { notifyContext = orig })
+	orig := serve.NotifyContext
+	t.Cleanup(func() { serve.NotifyContext = orig })
 	var registered []os.Signal
-	notifyContext = func(parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
+	serve.NotifyContext = func(parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
 		registered = sigs
 		ctx, cancel := context.WithCancel(parent)
 		go func() { time.Sleep(100 * time.Millisecond); cancel() }() // the signal arrives
@@ -113,21 +116,38 @@ func TestMCPOpensWithTheModuleClient(t *testing.T) {
 	}
 }
 
-// fakeJobs records the order of the cancellation and the wait.
-type fakeJobs struct {
-	cancelled         bool
-	waitedAfterCancel bool
-}
-
-func (f *fakeJobs) Wait(time.Duration) bool { f.waitedAfterCancel = f.cancelled; return true }
-
-// On its way out the server cancels the jobs and then waits for them, so a
+// On its way out the server stops the jobs and then waits for them, so a
 // cancelled job's cleanup runs before the process exits or what it uses is
-// freed.
-func TestDrainJobsCancelsThenWaits(t *testing.T) {
-	f := &fakeJobs{}
-	drainJobs(func() { f.cancelled = true }, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if !f.cancelled || !f.waitedAfterCancel {
-		t.Errorf("cancelled %v, waited after the cancellation %v", f.cancelled, f.waitedAfterCancel)
+// freed: runMCP hands them to serve.Run as background work with jobDrain as
+// the bound (mcptool's serve.Run does the stopping and waiting, and tests it).
+func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "mcp.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var background, drain bool
+	ast.Inspect(file, func(n ast.Node) bool {
+		kv, ok := n.(*ast.KeyValueExpr)
+		if !ok {
+			return true
+		}
+		k, _ := kv.Key.(*ast.Ident)
+		switch {
+		case k != nil && k.Name == "Background":
+			lit, _ := kv.Value.(*ast.CompositeLit)
+			for _, e := range lit.Elts {
+				if sel, ok := e.(*ast.SelectorExpr); ok && sel.Sel.Name == "Jobs" {
+					background = true
+				}
+			}
+		case k != nil && k.Name == "DrainTimeout":
+			if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "jobDrain" {
+				drain = true
+			}
+		}
+		return true
+	})
+	if !background || !drain {
+		t.Errorf("serve.Options: the jobs as Background %v, DrainTimeout jobDrain %v", background, drain)
 	}
 }

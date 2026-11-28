@@ -99,7 +99,11 @@ name, never the transcript:
 
 ### `check_job`
 
-Poll with the `job_id`. States are `queued`, `running`, `done`, `error`.
+Poll with the `job_id`. States are `queued`, `running`, `done`, `failed` and
+`cancelled`. A failed job carries `error` with its code; a job the server
+cancelled as it stopped is `cancelled`, with the reason in `error`. Jobs run
+one at a time, in order; with 128 queued or running, `transcribe` is refused
+as `too_many_jobs`.
 
 Jobs are held in memory and do not survive a server restart: an unknown
 `job_id` returns `job_not_found`, and re-submitting `transcribe` is safe because
@@ -150,8 +154,8 @@ Every failure carries a stable `code`. Branch on the code, not the prose.
 
 | Code | What happened | What to do |
 |---|---|---|
-| `missing_argument` | A required argument was absent | Supply it |
-| `invalid_arguments` | Unknown field, wrong type, or a bad `format` | Fix the call; unknown fields are rejected rather than ignored |
+| `missing_argument` | A required argument was absent or `null`; `details.argument` names it | Supply it |
+| `invalid_arguments` | An unknown argument (names match exactly, case included), a wrong type, an empty `audio` or `job_id`, a bad `format`, `speaker_hints` without diarization, or a subtitle format without `word_timestamps`; `details.argument` names it | Fix that argument; unknown arguments are rejected rather than ignored |
 | `invalid_workspace_id` | `workspace_id` is not `[a-zA-Z0-9_-]{1,64}` | Rename it |
 | `path_not_allowed` | A relative path pointed outside the workspace, the workspace directory was itself a symlink, or a recording (an absolute path, or a relative name at either place it may mean) is a credential or agent-control location or a `.env` file, whether or not it exists | Use a workspace-relative path, a `workspace_id` that is a real directory under `work_dir`, or a recording somewhere ordinary |
 | `work_dir_required` | No `work_dir` argument, and your runtime attached no hint | Pass the absolute path of a directory you can read back |
@@ -170,6 +174,8 @@ Every failure carries a stable `code`. Branch on the code, not the prose.
 | `empty_transcript` | The call succeeded but found no speech | Check the recording is not silent |
 | `transcribe_failed` | The API call failed | Read the message; transient failures are already retried |
 | `job_not_found` | Unknown `job_id`, usually a server restart | Re-submit `transcribe` |
+| `too_many_jobs` | 128 transcriptions are already queued or running | Wait for some to finish (`check_job`), then submit again |
+| `shutting_down` | The server is stopping and takes no new transcription | Start it again, then submit |
 
 `project_required` and `credentials` are operator problems, not agent problems.
 Retrying will not fix either — say what is missing and stop.

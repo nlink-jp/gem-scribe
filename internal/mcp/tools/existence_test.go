@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,11 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/gem-scribe/internal/mcp/job"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workdir"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workspace"
 )
 
 // Whether a file exists is never the difference between two answers to
@@ -62,11 +62,11 @@ func TestExistenceIsNotRevealed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = h.srv.Call(context.Background(), "transcribe", raw)
+		_, err = h.raw(t, "transcribe", raw)
 		if err == nil {
 			return "accepted"
 		}
-		var te *toolerr.Error
+		var te *mcptool.Error
 		if !errors.As(err, &te) {
 			return "untyped: " + err.Error()
 		}
@@ -134,16 +134,7 @@ func TestExistenceIsNotRevealed(t *testing.T) {
 // harnessWithData is newHarness with this server's own directory at data.
 func harnessWithData(t *testing.T, data string) *harness {
 	t.Helper()
-	fake := &fakeTranscriber{result: sampleTranscript()}
-	wd := workdir.NewResolver(data)
-	srv := mcpserver.New("gem-scribe", "test", nil, nil)
-	Register(srv, &Deps{
-		WS:         workspace.NewManager(wd.CheckBeneath),
-		WorkDir:    wd,
-		Transcribe: fake,
-		Jobs:       job.NewManager(context.Background()),
-	})
-	return &harness{srv: srv, fake: fake}
+	return newHarnessWith(t, "", "", workdir.New(pgwd.Options{Protected: []pathguard.Place{pathguard.ServerDir(data, "")}}))
 }
 
 func realDir(t *testing.T, d string) string {
@@ -195,8 +186,8 @@ func TestPlacementCorners(t *testing.T) {
 	h := harnessWithData(t, filepath.Join(base, "data"))
 	answer := func(audio string) string {
 		raw, _ := json.Marshal(map[string]any{"audio": audio, "work_dir": work})
-		_, err := h.srv.Call(context.Background(), "transcribe", raw)
-		var te *toolerr.Error
+		_, err := h.raw(t, "transcribe", raw)
+		var te *mcptool.Error
 		if errors.As(err, &te) {
 			return te.Code + " | " + strings.ReplaceAll(te.Message, "probe_", "probe_?")
 		}

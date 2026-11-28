@@ -4,24 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/gem-scribe/internal/asr"
 	"github.com/nlink-jp/gem-scribe/internal/config"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/job"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/mcpserver"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workdir"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/workspace"
 	"github.com/nlink-jp/gem-scribe/internal/staging"
 	"github.com/nlink-jp/gem-scribe/internal/transcript"
 )
 
-func registerTranscribe(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+// transcribeArgs are transcribe's arguments; their names are its schema's.
+type transcribeArgs struct {
+	Audio          string   `json:"audio"`
+	WorkDir        string   `json:"work_dir"`
+	WorkspaceID    string   `json:"workspace_id"`
+	Model          string   `json:"model"`
+	Languages      []string `json:"languages"`
+	Diarize        *bool    `json:"diarize"`
+	WordTimestamps *bool    `json:"word_timestamps"`
+	Smart          bool     `json:"smart"`
+	TranslateTo    string   `json:"translate_to"`
+	SpeakerHints   []string `json:"speaker_hints"`
+	Format         string   `json:"format"`
+	Output         string   `json:"output"`
+	MaxBytes       *int     `json:"max_bytes"`
+}
+
+func registerTranscribe(ms *mcptool.Server, d *Deps) error {
+	return mcptool.Add(ms, mcptool.Tool{
 		Name: "transcribe",
 		Description: "Transcribe a recording that is already in the workspace, using Vertex AI's dedicated " +
 			"transcription model. Returns a job_id immediately; poll it with check_job. When the job " +
@@ -48,34 +66,16 @@ func registerTranscribe(srv *mcpserver.Server, d *Deps) {
   },
   "additionalProperties": false
 }`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct {
-			Audio          string   `json:"audio"`
-			WorkDir        string   `json:"work_dir"`
-			WorkspaceID    string   `json:"workspace_id"`
-			Model          string   `json:"model"`
-			Languages      []string `json:"languages"`
-			Diarize        *bool    `json:"diarize"`
-			WordTimestamps *bool    `json:"word_timestamps"`
-			Smart          bool     `json:"smart"`
-			TranslateTo    string   `json:"translate_to"`
-			SpeakerHints   []string `json:"speaker_hints"`
-			Format         string   `json:"format"`
-			Output         string   `json:"output"`
-			MaxBytes       *int     `json:"max_bytes"`
-		}
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
+	}, func(ctx context.Context, in transcribeArgs) (any, error) {
 		if in.Audio == "" {
-			return nil, toolerr.New(toolerr.CodeMissingArgument, "audio is required")
+			return nil, argErr("audio", "audio must not be empty")
 		}
 
 		format := transcript.FormatJSON
 		if in.Format != "" {
 			f, err := transcript.ParseFormat(in.Format)
 			if err != nil {
-				return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", err)
+				return nil, argErr("format", err.Error())
 			}
 			format = f
 		}
@@ -96,15 +96,15 @@ func registerTranscribe(srv *mcpserver.Server, d *Deps) {
 		if err := (asr.Options{
 			Diarize: req.Diarize, WordTimestamps: req.WordTimestamps, Smart: req.Smart,
 		}).Validate(); err != nil {
-			return nil, toolerr.Newf(toolerr.CodeModeConflict, "%v", err)
+			return nil, mcptool.Errorf(toolerr.CodeModeConflict, "%v", err)
 		}
 		if len(req.SpeakerHints) > 0 && !req.Diarize {
-			return nil, toolerr.New(toolerr.CodeInvalidArguments,
+			return nil, argErr("speaker_hints",
 				"speaker_hints needs diarization: without it there are no speaker labels to assign names to")
 		}
 		if (format == transcript.FormatSRT || format == transcript.FormatVTT) && !req.WordTimestamps {
-			return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
-				"%s output needs word_timestamps; every cue would otherwise be written at 00:00:00", format)
+			return nil, argErr("format",
+				fmt.Sprintf("%s output needs word_timestamps; every cue would otherwise be written at 00:00:00", format))
 		}
 
 		workDir, err := d.WorkDir.Resolve(ctx, in.WorkDir)
@@ -127,7 +127,7 @@ func registerTranscribe(srv *mcpserver.Server, d *Deps) {
 		// Refusing an unsupported container here, with the accepted list in
 		// hand, beats a job that fails minutes later with an opaque API error.
 		if _, err := staging.MIMETypeFor(audioName); err != nil {
-			return nil, toolerr.Newf(toolerr.CodeUnsupportedFormat, "%v", err)
+			return nil, mcptool.Errorf(toolerr.CodeUnsupportedFormat, "%v", err)
 		}
 		req.Audio = audioAbs
 
@@ -145,21 +145,21 @@ func registerTranscribe(srv *mcpserver.Server, d *Deps) {
 			}
 		}
 
-		jobID := d.Jobs.Submit(func(ctx context.Context, report func(job.Progress)) (any, error) {
-			report(job.Progress{Fraction: 0.1, Message: "sending audio to Vertex AI"})
+		jobID, err := d.Jobs.Submit("transcribe", Progress{}, func(ctx context.Context, report func(Progress)) (any, error) {
+			report(Progress{Fraction: 0.1, Message: "sending audio to Vertex AI"})
 			result, err := d.Transcribe.Transcribe(ctx, req)
 			if err != nil {
 				return nil, classify(err)
 			}
-			report(job.Progress{Fraction: 0.9, Message: "writing transcript"})
+			report(Progress{Fraction: 0.9, Message: "writing transcript"})
 
 			files, err := transcript.Render(result, format)
 			if err != nil {
 				if errors.Is(err, transcript.ErrEmpty) {
-					return nil, toolerr.New(toolerr.CodeEmptyTranscript,
+					return nil, mcptool.NewError(toolerr.CodeEmptyTranscript,
 						"the recording produced no speech; it may be silent, or in a language the model does not handle")
 				}
-				return nil, toolerr.Newf(toolerr.CodeTranscribeFailed, "render transcript: %v", err)
+				return nil, mcptool.Errorf(toolerr.CodeTranscribeFailed, "render transcript: %v", err)
 			}
 
 			// A job cancelled while it transcribed writes no transcript: no
@@ -191,6 +191,9 @@ func registerTranscribe(srv *mcpserver.Server, d *Deps) {
 			return map[string]any{"transcript": out, "additional_files": extra}, nil
 		})
 
+		if err != nil {
+			return nil, submitError(err)
+		}
 		return describeJob(jobID, workDir, ws.ID, outRel), nil
 	})
 }
@@ -220,7 +223,7 @@ func boolOr(v *bool, fallback bool) bool {
 // placed like any other (workdir.Where) and judged at that place.
 func resolveAudio(ws *workspace.Workspace, audio string) (string, string, error) {
 	if audio == "" {
-		return "", "", toolerr.New(toolerr.CodeMissingArgument, "audio is required")
+		return "", "", mcptool.NewError(toolerr.CodeMissingArgument, "audio is required")
 	}
 	if !filepath.IsAbs(audio) {
 		rel, err := ws.ResolveInside(audio)
@@ -268,26 +271,26 @@ func resolveAudio(ws *workspace.Workspace, audio string) (string, string, error)
 		// <work_dir>/x.aiff for a file that was at <work_dir>/<id>/x.aiff and
 		// spent a round finding that out.
 		if near := nearby(ws, filepath.Base(audio)); near != "" {
-			return "", "", toolerr.Newf(toolerr.CodeInputNotFound,
+			return "", "", mcptool.Errorf(toolerr.CodeInputNotFound,
 				"audio %q cannot be read: %v. There is a file of that name at %s — did you mean that?",
 				audio, err, near)
 		}
-		return "", "", toolerr.Newf(toolerr.CodeInputNotFound,
+		return "", "", mcptool.Errorf(toolerr.CodeInputNotFound,
 			"audio %q cannot be read: %v", audio, err)
 	}
 	// It resolved somewhere other than it was placed: it changed in between.
 	// Judge where it now leads.
 	if resolved != where {
 		if why := workdir.Sensitive(audio, resolved); why != "" {
-			return "", "", toolerr.Newf(toolerr.CodePathNotAllowed, "audio %q is refused: %s", audio, why)
+			return "", "", mcptool.Errorf(toolerr.CodePathNotAllowed, "audio %q is refused: %s", audio, why)
 		}
 	}
 	fi, err := os.Stat(resolved)
 	if err != nil {
-		return "", "", toolerr.Newf(toolerr.CodeInputNotFound, "audio %q cannot be read: %v", audio, err)
+		return "", "", mcptool.Errorf(toolerr.CodeInputNotFound, "audio %q cannot be read: %v", audio, err)
 	}
 	if !fi.Mode().IsRegular() {
-		return "", "", toolerr.Newf(toolerr.CodePathNotAllowed,
+		return "", "", mcptool.Errorf(toolerr.CodePathNotAllowed,
 			"audio %q is not a regular file (mode %s)", audio, fi.Mode())
 	}
 	return resolved, filepath.Base(resolved), nil
@@ -299,7 +302,7 @@ func resolveAudio(ws *workspace.Workspace, audio string) (string, string, error)
 func refusal(named string) (string, error) {
 	where := workdir.Where(named)
 	if why := workdir.Sensitive(named, where); why != "" {
-		return where, toolerr.Newf(toolerr.CodePathNotAllowed, "audio %q is refused: %s", named, why)
+		return where, mcptool.Errorf(toolerr.CodePathNotAllowed, "audio %q is refused: %s", named, why)
 	}
 	return where, nil
 }
@@ -332,31 +335,31 @@ func withSuffix(rel, suffix string) string {
 // the interesting ones: missing credentials and a missing project are fixed by
 // the operator, not by retrying.
 func classify(err error) error {
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if errors.As(err, &te) {
 		return te
 	}
 	switch {
 	case errors.Is(err, asr.ErrSafetyBlock):
-		return toolerr.New(toolerr.CodeSafetyBlocked, err.Error())
+		return mcptool.NewError(toolerr.CodeSafetyBlocked, err.Error())
 	case errors.Is(err, asr.ErrModeConflict):
-		return toolerr.New(toolerr.CodeModeConflict, err.Error())
+		return mcptool.NewError(toolerr.CodeModeConflict, err.Error())
 	case errors.Is(err, transcript.ErrEmpty):
-		return toolerr.New(toolerr.CodeEmptyTranscript, err.Error())
+		return mcptool.NewError(toolerr.CodeEmptyTranscript, err.Error())
 	case errors.Is(err, staging.ErrTooLargeForInline):
-		return toolerr.New(toolerr.CodeTooLargeForInline, err.Error())
+		return mcptool.NewError(toolerr.CodeTooLargeForInline, err.Error())
 	}
 
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, config.DefaultPath()), strings.Contains(msg, "GCP project is required"):
-		return toolerr.New(toolerr.CodeProjectRequired, msg)
+		return mcptool.NewError(toolerr.CodeProjectRequired, msg)
 	case strings.Contains(msg, "default credentials"), strings.Contains(msg, "could not find default credentials"):
-		return toolerr.New(toolerr.CodeCredentials, msg)
+		return mcptool.NewError(toolerr.CodeCredentials, msg)
 	case strings.Contains(msg, "unsupported audio format"):
-		return toolerr.New(toolerr.CodeUnsupportedFormat, msg)
+		return mcptool.NewError(toolerr.CodeUnsupportedFormat, msg)
 	default:
-		return toolerr.New(toolerr.CodeTranscribeFailed, msg)
+		return mcptool.NewError(toolerr.CodeTranscribeFailed, msg)
 	}
 }
 

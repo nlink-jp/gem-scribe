@@ -1,58 +1,9 @@
-// Package toolerr defines a structured tool-error type that MCP tools return
-// to clients. Each error carries a stable code (slug) that LLM clients can
-// branch on, plus a human-readable message and optional details.
-//
-// The error type satisfies the standard error interface, and its Is method
-// compares by Code so errors.Is works with sentinel values regardless of the
-// inner Message.
+// Package toolerr holds the stable codes of this server's tool errors. The
+// error type itself is nlink-jp/mcptool's (mcptool.NewError, Errorf, With;
+// organization ADR-031, ADR-0006): this package is the list of codes only,
+// which stays with each server. The values are string literals, which
+// usage_test.go reads.
 package toolerr
-
-import "fmt"
-
-// Error is a structured tool error.
-type Error struct {
-	// Code is a stable slug for client-side branching (e.g. "render_failed").
-	Code string `json:"code"`
-	// Message is a human-readable summary.
-	Message string `json:"message"`
-	// Details carries machine-readable context (e.g. missing model, exit code).
-	Details map[string]any `json:"details,omitempty"`
-}
-
-// Error implements the error interface.
-func (e *Error) Error() string {
-	if e.Message == "" {
-		return e.Code
-	}
-	return e.Code + ": " + e.Message
-}
-
-// Is reports whether target is a *Error with the same Code. This lets sentinel
-// values work under errors.Is regardless of the inner Message and Details.
-func (e *Error) Is(target error) bool {
-	te, ok := target.(*Error)
-	if !ok {
-		return false
-	}
-	return te.Code == e.Code
-}
-
-// WithDetails returns a copy of e with the given details attached.
-func (e *Error) WithDetails(d map[string]any) *Error {
-	cp := *e
-	cp.Details = d
-	return &cp
-}
-
-// New creates an Error.
-func New(code, message string) *Error {
-	return &Error{Code: code, Message: message}
-}
-
-// Newf creates an Error with a printf-formatted message.
-func Newf(code, format string, args ...any) *Error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
-}
 
 // Stable error codes used across the tool implementations. Adding a new code
 // is a no-op for older clients (they fall back to inspecting Message), but
@@ -64,6 +15,10 @@ const (
 	CodePathNotAllowed     = "path_not_allowed"
 	CodeWorkspaceFailed    = "workspace_failed"
 	CodeJobNotFound        = "job_not_found"
+	// The job manager's refusals (mcptool/job, ADR-0006): too many jobs
+	// queued or running, and a transcribe while the server is stopping.
+	CodeTooManyJobs  = "too_many_jobs"
+	CodeShuttingDown = "shutting_down"
 
 	// Work directory, per organization ADR-021. Split out of path_not_allowed
 	// so a caller can tell "you did not pass one" from "it is not there" from

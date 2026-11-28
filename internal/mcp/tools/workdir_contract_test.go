@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,9 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/gem-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workdir"
 )
 
 // The work-directory contract (organization ADR-021) is a rule about every
@@ -20,7 +20,7 @@ import (
 
 func TestNoToolSchemaCarriesARetiredWorkDirName(t *testing.T) {
 	h := newHarness(t)
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		for _, old := range retiredWorkDirNames {
 			if strings.Contains(string(tool.InputSchema), `"`+old+`"`) {
 				t.Errorf("tool %q declares %q; the name is work_dir", tool.Name, old)
@@ -31,7 +31,7 @@ func TestNoToolSchemaCarriesARetiredWorkDirName(t *testing.T) {
 
 func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 	h := newHarness(t)
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		var schema struct {
 			Required   []string                   `json:"required"`
 			Properties map[string]json.RawMessage `json:"properties"`
@@ -59,24 +59,22 @@ func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 
 func TestTranscribeRequiresAWorkDir(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.srv.Call(context.Background(), "transcribe", json.RawMessage(`{"audio":"meeting.m4a"}`))
-	if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
+	_, err := h.raw(t, "transcribe", json.RawMessage(`{"audio":"meeting.m4a"}`))
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkDirRequired, "")) {
 		t.Fatalf("err = %v, want work_dir_required", err)
 	}
 }
 
-// The rename is ours, so a caller working from an older manual recovers in one
-// turn rather than guessing what "unknown field" meant.
-func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
+// A retired spelling is an unknown argument like any other: organization
+// ADR-021 §4's one-release grace is over (ADR-0006).
+func TestARetiredSpellingIsAnUnknownArgument(t *testing.T) {
 	h := newHarness(t)
 	for _, old := range retiredWorkDirNames {
 		args := `{"audio":"meeting.m4a","` + old + `":"/tmp"}`
-		_, err := h.srv.Call(context.Background(), "transcribe", json.RawMessage(args))
-		if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
-			t.Errorf("%s: err = %v, want work_dir_required", old, err)
-		}
-		if err != nil && !strings.Contains(err.Error(), "work_dir") {
-			t.Errorf("%s: error does not name the new argument: %v", old, err)
+		_, err := h.raw(t, "transcribe", json.RawMessage(args))
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != old {
+			t.Errorf("%s: err = %v, want invalid_arguments naming it", old, err)
 		}
 	}
 }
@@ -85,14 +83,7 @@ func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
 // does not have to carry an argument it cannot get wrong.
 func TestWorkDirComesFromRequestMeta(t *testing.T) {
 	h := newHarness(t)
-	hint, err := json.Marshal(h.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := mcpserver.WithRequestMeta(context.Background(),
-		map[string]json.RawMessage{workdir.MetaKey: hint})
-
-	out, err := h.srv.Call(ctx, "transcribe", json.RawMessage(`{"audio":"meeting.m4a"}`))
+	out, err := h.callMeta(t, "transcribe", json.RawMessage(`{"audio":"meeting.m4a"}`), map[string]any{workdir.MetaKey: h.root})
 	if err != nil {
 		t.Fatalf("transcribe with only a _meta work dir: %v", err)
 	}
@@ -112,7 +103,7 @@ func TestWorkDirComesFromRequestMeta(t *testing.T) {
 // offering to explain "the workspace model and workspace_root".
 func TestNoToolDescriptionNamesARetiredWorkDirName(t *testing.T) {
 	h := newHarness(t)
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		for _, old := range retiredWorkDirNames {
 			if strings.Contains(tool.Description, old) {
 				t.Errorf("tool %q describes itself with %q; the name is work_dir", tool.Name, old)
@@ -146,7 +137,7 @@ func TestModelFacingTextNamesNoWithdrawnDeliveryMode(t *testing.T) {
 	withdrawn := []string{"inline_threshold", "excerpt", "inline when it is short"}
 	h := newHarness(t)
 	texts := map[string]string{"initialize instructions": Instructions, "usage manual": usageMarkdown}
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		texts["tool "+tool.Name+" description"] = tool.Description
 		texts["tool "+tool.Name+" schema"] = string(tool.InputSchema)
 	}
@@ -170,7 +161,7 @@ func TestModelFacingTextNamesNoWithdrawnDeliveryMode(t *testing.T) {
 // and is blind to this one; JSON Schema itself permits it, so nothing else
 // catches it either.
 func TestEveryRequiredNameIsDeclared(t *testing.T) {
-	for _, tool := range newHarness(t).srv.Tools() {
+	for _, tool := range newHarness(t).ms.Tools() {
 		var schema struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 			Required   []string                   `json:"required"`
@@ -205,8 +196,8 @@ func TestTheWorkspaceDirectoryIsJudgedNotOnlyTheWorkDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.srv.Call(context.Background(), "transcribe", args)
-	var te *toolerr.Error
+	_, err = h.raw(t, "transcribe", args)
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Fatalf("transcribe into ~/.config/gh = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}

@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/gem-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/gem-scribe/internal/mcp/workspace"
 )
 
@@ -17,10 +18,15 @@ import (
 // following instructions that no longer work. These tests machine-check the
 // coherence rather than trusting a reviewer to notice.
 
-func registeredServer(t *testing.T) *mcpserver.Server {
+func registeredServer(t *testing.T) *mcptool.Server {
 	t.Helper()
-	srv := mcpserver.New("gem-scribe", "test", nil, nil)
-	Register(srv, &Deps{WS: workspace.NewManager(nil)})
+	srv, err := mcptool.New(mcptool.Info{Name: "gem-scribe", Version: "test"}, mcptool.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Register(srv, &Deps{WS: workspace.NewManager(nil)}); err != nil {
+		t.Fatal(err)
+	}
 	// The floor under every per-tool loop: with no tools registered, each
 	// contract would pass without having examined anything.
 	if len(srv.Tools()) == 0 {
@@ -38,7 +44,7 @@ func TestUsage_ListsEveryRegisteredTool(t *testing.T) {
 }
 
 func TestUsage_DocumentsEveryTranscribeArgument(t *testing.T) {
-	var transcribe *mcpserver.Tool
+	var transcribe *mcptool.Tool
 	for _, tool := range registeredServer(t).Tools() {
 		if tool.Name == "transcribe" {
 			transcribe = &tool

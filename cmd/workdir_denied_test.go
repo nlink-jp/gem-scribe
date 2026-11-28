@@ -1,21 +1,22 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/gem-scribe/internal/config"
 	"github.com/nlink-jp/gem-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/gem-scribe/internal/mcp/workdir"
 )
 
 // The layer these tests observe is the wiring: the Resolver the server hands
 // every tool, taken out of the tools.Deps that newToolDeps actually builds.
 // The resolver's own denial mechanics are covered a layer below, in
-// internal/mcp/workdir. A test that built its own Resolver{Denied: ...} would
+// nlink-jp/pathguard and mcptool/workdir. A test that built its own Resolver{Denied: ...} would
 // prove the mechanism and keep passing with the wiring deleted, which is the
 // defect this file exists to catch.
 
@@ -29,7 +30,7 @@ func wantDenied(t *testing.T, r workdir.Resolver, dir string) {
 		t.Fatalf("Validate(%q) accepted the server's own directory; want %s",
 			dir, toolerr.CodeWorkDirDenied)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		t.Fatalf("Validate(%q) = %v, which is not a structured tool error", dir, err)
 	}
@@ -53,7 +54,7 @@ func serverWorkDir(t *testing.T) (workdir.Resolver, string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return newToolDeps(context.Background(), &config.Config{}).WorkDir, dir
+	return newToolDeps(&config.Config{}).WorkDir, dir
 }
 
 func TestWorkDirRefusesServerConfigDir(t *testing.T) {
@@ -93,9 +94,9 @@ func TestWorkDirAcceptsOrdinaryDir(t *testing.T) {
 func TestTheWiredWorkspacesRefuseACredentialDirectoryBeneathAWorkDir(t *testing.T) {
 	serverWorkDir(t) // HOME is a directory this test owns, with ~/.config in it
 	cfg := filepath.Join(os.Getenv("HOME"), ".config")
-	ws := newToolDeps(context.Background(), &config.Config{}).WS
+	ws := newToolDeps(&config.Config{}).WS
 	_, err := ws.EnsureUnder(cfg, "gh")
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Errorf("EnsureUnder(~/.config, gh) = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}
