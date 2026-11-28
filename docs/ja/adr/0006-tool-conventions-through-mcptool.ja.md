@@ -33,7 +33,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 4. **ジョブ（方針 §2.5）**: `mcptool/job` の `Manager[Progress]` を `Runners: 1` で使う（いまの FIFO の 1 本と同じ）。
    - `check_job` の答えは、いまの形（`job_id`・`state`・`progress`・`result`・`error`・時刻）を `Snapshot` から組み立てる。
    - 状態の綴りだけが変わる。失敗は `error` から `failed` になる。サーバが止まるときに取り消したジョブは、`error`（`transcribe_failed`）から `cancelled` になる。`error` の欄は、いまと同じ文を持つ。
-   - 生きているジョブ（待ちと実行中）が 128 を超えると、`transcribe` は `too_many_jobs` で断る。いまは、1 本が走り 128 本が待っているとき、次の `Submit` が待ったままになっていた（130 個目から）。止まる途中の `transcribe` は `shutting_down` で断る。
+   - 生きているジョブ（待ちと実行中）が 128 あると、次の `transcribe` は `too_many_jobs` で断る。いまは、1 本が走り 128 本が待っているとき、次の `Submit` が待ったままになっていた（130 個目から）。止まる途中の `transcribe` は `shutting_down` で断る。
    - 「見つからない」の文は、写し間違い（「re-submit generate」）を直し、`transcribe` を言う。
    - ジョブの中の panic は、プロセスを落とさず `failed` になる（mcptool が拾う）。
 5. **work_dir（方針 §2.4）**: `mcptool/workdir.New(pgwd.Options{…})` にする。このサーバの設定の場所を守ることと、`work_dir_required` の一文はそのまま渡す。`transcribe` は作業ディレクトリを `Resolve` だけから得る。

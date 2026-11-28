@@ -35,7 +35,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
 4. **Jobs (policy §2.5)**: `mcptool/job`'s `Manager[Progress]` with `Runners: 1` (today's single FIFO worker):
    - `check_job` builds today's answer (`job_id`, `state`, `progress`, `result`, `error`, the times) from the `Snapshot`;
    - only the state spellings change: a failure becomes `failed` instead of `error`, and a job cancelled as the server stops becomes `cancelled` instead of `error` (`transcribe_failed`); its `error` field keeps today's sentence;
-   - with more than 128 jobs live (queued and running), `transcribe` is refused as `too_many_jobs`; today, with one running and 128 queued, the next `Submit` waits (from the 130th). A `transcribe` while the server is stopping is `shutting_down`;
+   - with 128 jobs live (queued and running), the next `transcribe` is refused as `too_many_jobs`; today, with one running and 128 queued, the next `Submit` waits (from the 130th). A `transcribe` while the server is stopping is `shutting_down`;
    - the "not found" sentence loses its copy slip ("re-submit generate") and names `transcribe`;
    - a panic in a job becomes `failed` instead of ending the process (mcptool recovers it).
 5. **The work directory (policy §2.4)**: `mcptool/workdir.New(pgwd.Options{…})`, passing the protection of this server's config directory and the `work_dir_required` sentence as today. `transcribe` gets its work directory only from `Resolve`.
