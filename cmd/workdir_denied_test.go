@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nlink-jp/mcptool"
 	"github.com/nlink-jp/mcptool/workdir"
@@ -99,5 +101,25 @@ func TestTheWiredWorkspacesRefuseACredentialDirectoryBeneathAWorkDir(t *testing.
 	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Errorf("EnsureUnder(~/.config, gh) = %v, want %s", err, toolerr.CodeWorkDirDenied)
+	}
+}
+
+// work_dir_required carries this server's sentence, word for word as before
+// the migration, through the resolver newToolDeps wires (ADR-0006).
+func TestTheWiredResolverSaysWhyWorkDirIsRequired(t *testing.T) {
+	_, err := newToolDeps(&config.Config{}).WorkDir.Resolve(context.Background(), "")
+	want := "work_dir is required: pass the absolute path of a directory you can read back " +
+		"(your session or working directory). Results come back as paths, and a path you cannot open is worth nothing."
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirRequired || te.Message != want {
+		t.Errorf("err = %v\nwant %s: %s", err, toolerr.CodeWorkDirRequired, want)
+	}
+}
+
+// The drain bound is what lets a cancelled job delete its staged object
+// before the process exits; a shorter one would leave it behind.
+func TestTheJobDrainIsThirtySeconds(t *testing.T) {
+	if jobDrain != 30*time.Second {
+		t.Errorf("jobDrain = %v, want 30s", jobDrain)
 	}
 }
