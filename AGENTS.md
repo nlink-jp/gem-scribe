@@ -44,7 +44,7 @@ gem-scribe/
 │   ├── enrich/            ← second pass: translation and speaker naming, over text
 │   ├── staging/           ← inline-vs-GCS decision, upload and cleanup
 │   ├── transcript/        ← output envelope, formatters, diagnosis
-│   └── mcp/               ← transport, mcpserver (thin layer over nlink-jp/mcp; ADR-0005), job, workdir, workspace, tools
+│   └── mcp/               ← tools (on nlink-jp/mcptool, ADR-0006; nlink-jp/mcp, ADR-0005), toolerr (codes only), workspace
 └── docs/{en,ja}/          ← RFP, ADRs
 ```
 
@@ -61,10 +61,17 @@ gem-scribe/
 
 Everything here was measured, not assumed.
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0005, organization ADR-030
-  §6). Nothing outside the module handles `initialize` or `server/discover`;
-  tests open the server with the module's `client` and run its three probe
-  clients. An unknown tool is -32602 and a panic in a call -32603 — the
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0005, ADR-0006; organization ADR-030 §6, ADR-031). Nothing outside the
+  module handles `initialize` or `server/discover`. Tools register through
+  `mcptool.Add` with their argument structs; `cmd/mcp.go` serves with
+  `serve.Run`, guards stdout with `serve.GuardStdout`, and hands the job
+  manager (`tools.NewJobs`, mcptool/job, one runner) to it as background work
+  drained for `jobDrain`. Tests drive the server through `tooltest` (the
+  harness in `tools_test.go`, `contract_test.go`: probe matrix, schema
+  contract, refusals compared whole — `invalid_arguments` contains
+  `invalid_argument`). `check_job`'s states are mcptool's: `failed`, not
+  `error`; `cancelled` for a job the server stopped. An unknown tool is -32602 and a panic in a call -32603 — the
   module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
   the job manager's, even while it waits for input (the subcommand handled
   no signal before, so a signal killed it mid-job).
@@ -113,13 +120,14 @@ Everything here was measured, not assumed.
   second-pass model is deliberately GA so a supporting stage does not inherit a
   preview retirement schedule.
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
-  `internal/mcp/workdir` only takes `_meta` from the context and carries
-  pathguard's errors onto `toolerr` (ADR-0004). Do not add a location list or a
+  mcptool/workdir only takes `_meta` from the call and carries pathguard's
+  errors onto `mcptool.Error` (ADR-0004, ADR-0006). Do not add a location list or a
   name comparison here; a fix to the judgement is a pathguard release and a
   dependency bump.
 - **`workdir.Resolver` is built in exactly one place** — `workDirResolver()`
   in `cmd/mcp_wiring.go`, reached only through `newToolDeps`, with
-  `workdir.NewResolver(serverOwnedDirs()...)`. Those are this server's own
+  `workdir.New` (mcptool's) protecting each of `serverOwnedDirs()` with
+  `requiredHint`. Those are this server's own
   directories (organization ADR-021 §4), which today is
   `configDir()` = `filepath.Dir(config.DefaultPath())` = `~/.config/gem-scribe`,
   the file holding the Vertex project, region and staging bucket. Deriving it
@@ -127,7 +135,10 @@ Everything here was measured, not assumed.
   drifts away from the location it protects. There is no state directory —
   transcripts go under the caller's `work_dir` and staged audio goes to Cloud
   Storage. A zero `workdir.Resolver{}` refuses every call, and so does an empty
-  server directory — tests build one with `workdir.NewResolver(t.TempDir())`.
+  server directory — tests build one with `testResolver(t)` (a temporary
+  server directory). `transcribe` reads its work directory only through
+  `Resolve`: a runtime may name it in `_meta` alone, and then the argument is
+  empty (mcptool v0.1.5).
 - **The workspace directory is judged too.** `workspace.NewManager(check)`
   takes `workdir.Resolver.CheckBeneath`, and `EnsureUnder` judges
   `<work_dir>/<workspace_id>` before making it — `work_dir=~/.config` with
