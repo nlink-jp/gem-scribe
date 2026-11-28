@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -149,5 +151,15 @@ func TestTheJobsAreDrainedOnTheWayOut(t *testing.T) {
 	})
 	if !background || !drain {
 		t.Errorf("serve.Options: the jobs as Background %v, DrainTimeout jobDrain %v", background, drain)
+	}
+}
+
+// A failure to guard stdout says what failed, not only the errno.
+func TestAFailedStdoutGuardSaysWhat(t *testing.T) {
+	isolateMCP(t, strings.NewReader(""))
+	mcpClaim = func() (*os.File, error) { return nil, errors.New("bad file descriptor") }
+	err := runMCP(mcpCmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "guard stdout for the MCP transport: bad file descriptor") {
+		t.Errorf("err = %v", err)
 	}
 }

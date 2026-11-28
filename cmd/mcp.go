@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -46,7 +47,7 @@ func runMCP(cmd *cobra.Command, args []string) error {
 	// the log rather than corrupting the protocol (mcptool's serve.GuardStdout).
 	protocolOut, err := mcpClaim()
 	if err != nil {
-		return err
+		return fmt.Errorf("guard stdout for the MCP transport: %w", err)
 	}
 	// The transport is done with by then; a failure to close it has nobody
 	// left to tell.
