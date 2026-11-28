@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     it stopped was `error` with `transcribe_failed`; its `error` field keeps
     the same sentence. The tool's description says so.
   - **With 128 transcriptions queued or running, `transcribe` is refused as
-    `too_many_jobs`**; the 129th used to wait. While the server stops it is
+    `too_many_jobs`**; with one running and 128 queued, the next used to wait. While the server stops it is
     `shutting_down`. Both are in the manual.
   - An argument in another case is refused (`Audio` used to pass as
     `audio`), and so are the retired work-directory spellings
@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A panic in a transcription job ended the server; it now fails that job.
 - After a shutdown's cancellation, queued jobs stayed `queued`; a
-  `transcribe` after stopping never returned; a job that never ran was
+  `transcribe` after stopping returned a `job_id` whose job stayed queued; a
+  job that never ran was
   recorded as cancelled while it ran; `check_job`'s "not found" sentence said
   "re-submit generate". All closed by mcptool/job.
 

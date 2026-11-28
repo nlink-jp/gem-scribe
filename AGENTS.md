@@ -72,9 +72,10 @@ Everything here was measured, not assumed.
   contract, refusals compared whole — `invalid_arguments` contains
   `invalid_argument`). `check_job`'s states are mcptool's: `failed`, not
   `error`; `cancelled` for a job the server stopped. An unknown tool is -32602 and a panic in a call -32603 — the
-  module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
-  the job manager's, even while it waits for input (the subcommand handled
-  no signal before, so a signal killed it mid-job).
+  module's rules. SIGINT and SIGTERM cancel the server's ctx even while it
+  waits for input, and once `Serve` returns `serve.Run` stops the job
+  manager and waits up to `jobDrain` (the subcommand handled no signal
+  before ADR-0005, so a signal killed it mid-job).
 - **Containment: the workspace base is verified by real path, because the path
   is handed to code outside any root.** `os.Root` contains operations *within*
   the root but resolves the root path itself normally — measured: `os.OpenRoot`

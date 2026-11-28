@@ -35,7 +35,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
 4. **Jobs (policy §2.5)**: `mcptool/job`'s `Manager[Progress]` with `Runners: 1` (today's single FIFO worker):
    - `check_job` builds today's answer (`job_id`, `state`, `progress`, `result`, `error`, the times) from the `Snapshot`;
    - only the state spellings change: a failure becomes `failed` instead of `error`, and a job cancelled as the server stops becomes `cancelled` instead of `error` (`transcribe_failed`); its `error` field keeps today's sentence;
-   - with more than 128 jobs live (queued and running), `transcribe` is refused as `too_many_jobs`; today the 129th `Submit` waits. A `transcribe` while the server is stopping is `shutting_down`;
+   - with more than 128 jobs live (queued and running), `transcribe` is refused as `too_many_jobs`; today, with one running and 128 queued, the next `Submit` waits (from the 130th). A `transcribe` while the server is stopping is `shutting_down`;
    - the "not found" sentence loses its copy slip ("re-submit generate") and names `transcribe`;
    - a panic in a job becomes `failed` instead of ending the process (mcptool recovers it).
 5. **The work directory (policy §2.4)**: `mcptool/workdir.New(pgwd.Options{…})`, passing the protection of this server's config directory and the `work_dir_required` sentence as today. `transcribe` gets its work directory only from `Resolve`.
@@ -59,7 +59,7 @@ These changes share one commit: each follows from swapping the shell for mcptool
 ## Defects found (closed by the migration)
 
 - A name in another case was accepted (policy §4; 8 in family C).
-- Jobs (policy §4; the trio): a panic ended the process; queued jobs stayed "queued" after a cancellation; a `Submit` after stopping never returned; a job that never ran was recorded as "cancelled while it ran"; the 129th `Submit` waited; the "not found" sentence carried a copy slip.
+- Jobs (policy §4; the trio): a panic ended the process; queued jobs stayed "queued" after a cancellation; a `transcribe` after stopping returned a `job_id` whose job stayed queued (and waited for ever with the queue full); a job that never ran was recorded as "cancelled while it ran"; from the 130th, a `Submit` waited; the "not found" sentence carried a copy slip.
 
 ## Consequences
 
