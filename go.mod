@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	cloud.google.com/go/storage v1.66.0
 	github.com/nlink-jp/mcp v0.4.0
+	github.com/nlink-jp/mcptool v0.1.5
 	github.com/nlink-jp/pathguard v0.3.1
 	github.com/nlink-jp/toml v0.1.1
 	github.com/spf13/cobra v1.10.2
@@ -37,7 +38,6 @@ require (
 	github.com/googleapis/gax-go/v2 v2.23.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
-	github.com/nlink-jp/mcptool v0.1.5 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.7.0 // indirect
