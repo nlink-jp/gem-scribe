@@ -38,7 +38,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
    - ジョブの中の panic は、プロセスを落とさず `failed` になる（mcptool が拾う）。
 5. **work_dir（方針 §2.4）**: `mcptool/workdir.New(pgwd.Options{…})` にする。このサーバの設定の場所を守ることと、`work_dir_required` の一文はそのまま渡す。`transcribe` は作業ディレクトリを `Resolve` だけから得る。
 6. **起動（方針 §2.3）**: `runMCP` は `mcptool.New` でサーバを作り、`serve.Run` で動かす。標準出力は `serve.GuardStdout` で守る（いまの `claimStdout`）。ジョブは `serve.Options.Background` で止めて待つ（`DrainTimeout` はいまの 30 秒）。`instructions` は作るときに `mcptool.Info` に入れる。
-7. **試験（方針 §5）**: ツールの試験は `tooltest` の上に書き直す。`tooltest.ProbeMatrix` を 1 本と、`tooltest.SchemaContract`（パスを返し `work_dir` を取る `transcribe` を名指し。`check_job` もパスを返すが、`work_dir` を取らない。ジョブの id から引くからである）を 1 本置く。コードは丸ごと比べる。移行の前後は `mcpsnap` で突き合わせる（前の記録は v0.7.0）。e2e は、Vertex を呼ぶので、走らせる前に費用を見積もって伝える。
+7. **試験（方針 §5）**: ツールの試験は `tooltest` の上に書き直す。`tooltest.ProbeMatrix` を 1 本と、`tooltest.SchemaContract`（パスを返し `work_dir` を取る `transcribe` を名指し。`check_job` もパスを返すが、`work_dir` を取らない。ジョブの id から引くからである）を 1 本置く。コードは丸ごと比べる。移行の前後は `mcpsnap` で突き合わせる（前の記録は v0.7.0）。このリポには e2e が無い（試験は GCP の project も資格情報もネットワークも使わない）。
 8. **依存**: `github.com/nlink-jp/mcptool` v0.1.5 を足す（`work_dir` を取るサーバの下限。ADR-031 §3）。
 9. **版**: minor を上げる（v0.8.0）。
 
@@ -50,7 +50,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 - **やめた `work_dir` の綴り**（`workspace_root`・`workspaceRoot`・`workspace_dir`）は、`work_dir_required` の案内ではなく、ほかの未知の名前と同じ `invalid_arguments` になる（組織 ADR-021 §4 の 1 リリースの猶予は過ぎた）。
 - 必須の欠けの `missing_argument` に `details.argument` が入る。空の値は `invalid_arguments` になる（上の 3）。
 - 誤りが重なった呼び出しで、最初に返す誤りが変わりうる（未知 → 必須 → 型の順）。
-- ジョブの失敗の状態が `failed`、サーバが止まるときの取り消しが `cancelled` になる。生きているジョブが 128 を超えると `too_many_jobs` で断る（上の 4）。
+- ジョブの失敗の状態が `failed`、サーバが止まるときの取り消しが `cancelled` になる。`check_job` の説明も、この状態を挙げる。生きているジョブが 128 を超えると `too_many_jobs` で断る（上の 4）。
 
 これらの変化は 1 つのコミットにまとめる。どれも殻を mcptool に替えたことから生じ、ほかと切り離しては得られない。
 

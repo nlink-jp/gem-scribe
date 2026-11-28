@@ -40,7 +40,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
    - a panic in a job becomes `failed` instead of ending the process (mcptool recovers it).
 5. **The work directory (policy §2.4)**: `mcptool/workdir.New(pgwd.Options{…})`, passing the protection of this server's config directory and the `work_dir_required` sentence as today. `transcribe` gets its work directory only from `Resolve`.
 6. **Serving (policy §2.3)**: `runMCP` builds the server with `mcptool.New` and runs it with `serve.Run`; stdout is guarded by `serve.GuardStdout` (today's `claimStdout`); the jobs are stopped and waited for through `serve.Options.Background` (`DrainTimeout` today's 30 s). `instructions` go into `mcptool.Info` at creation.
-7. **Tests (policy §5)**: tool tests are rewritten on `tooltest`; one `tooltest.ProbeMatrix` and one `tooltest.SchemaContract` naming `transcribe`, which returns paths and takes `work_dir` (`check_job` returns paths too, but takes no `work_dir`: it looks the job up by id). Codes are compared whole. Before and after are compared with `mcpsnap` (the before record is v0.7.0). The e2e calls Vertex, so its cost is estimated and told before it runs.
+7. **Tests (policy §5)**: tool tests are rewritten on `tooltest`; one `tooltest.ProbeMatrix` and one `tooltest.SchemaContract` naming `transcribe`, which returns paths and takes `work_dir` (`check_job` returns paths too, but takes no `work_dir`: it looks the job up by id). Codes are compared whole. Before and after are compared with `mcpsnap` (the before record is v0.7.0). This repository has no e2e (its tests use no GCP project, credentials or network).
 8. **Dependency**: `github.com/nlink-jp/mcptool` v0.1.5 (the floor for a server taking `work_dir`, ADR-031 §3).
 9. **Version**: a minor bump (v0.8.0).
 
@@ -52,7 +52,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
 - **The retired `work_dir` spellings** (`workspace_root`, `workspaceRoot`, `workspace_dir`) are `invalid_arguments` like any unknown name, not `work_dir_required` with a pointer to the new name (organization ADR-021 §4's one-release grace is over).
 - `missing_argument` for a required argument left out carries `details.argument`; an empty value is `invalid_arguments` (3 above).
 - With several problems in one call, the first one reported may change (unknown → missing → type).
-- A failed job's state is `failed`, one cancelled as the server stops `cancelled`; beyond 128 live jobs `transcribe` is refused as `too_many_jobs` (4 above).
+- A failed job's state is `failed`, one cancelled as the server stops `cancelled`, and `check_job`'s description names these states; beyond 128 live jobs `transcribe` is refused as `too_many_jobs` (4 above).
 
 These changes share one commit: each follows from swapping the shell for mcptool, and none can be had without the others.
 

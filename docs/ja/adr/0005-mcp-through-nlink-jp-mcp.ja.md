@@ -19,6 +19,8 @@ voice-scribe・image-forge も同じ決定をする。家系の参照実装は d
 
 ## Decision
 
+> 決定 1（`mcpserver` の API を残す）と 2（`transport` と stdout の確保）は、ADR-0006 で置き換えた。サーバは mcptool の `New`・`Add` と `serve.Run` で動き、stdout は `serve.GuardStdout` が守り、ジョブは mcptool/job が受け持つ。
+
 共通の方針（nlink-jp/mcp の `docs/ja/server-migration.ja.md`、v0.3.0）に従う。このリポに当てはまる項目は次のとおり。
 
 1. **外から見える形は変えない（方針 §2）。** `mcpserver.New(name, version, transport, logger)`・`RegisterTool`・
