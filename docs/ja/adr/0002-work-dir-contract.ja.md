@@ -4,6 +4,8 @@
 > 置き換えた
 > Date: 2026-09-13
 
+> 追記（2026-11-29）: ここに出てくる `internal/mcp/workdir` は、ADR-0006（nlink-jp/mcptool への移行、組織 ADR-031）で mcptool に替わった。`work_dir` の取り次ぎ（`_meta` の読み取りと pathguard の誤りの写し）は `mcptool/workdir` が受け持つ。この ADR の決定そのものは変わらない。
+
 ## 背景
 
 組織 ADR-021（ファイル渡し MCP サーバーの work dir 契約）をこのサーバーにも適用する。
