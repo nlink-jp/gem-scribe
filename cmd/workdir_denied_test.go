@@ -18,7 +18,7 @@ import (
 // The layer these tests observe is the wiring: the Resolver the server hands
 // every tool, taken out of the tools.Deps that newToolDeps actually builds.
 // The resolver's own denial mechanics are covered a layer below, in
-// nlink-jp/pathguard and mcptool/workdir. A test that built its own Resolver{Denied: ...} would
+// nlink-jp/pathguard and mcptool/workdir. A test that built its own resolver would
 // prove the mechanism and keep passing with the wiring deleted, which is the
 // defect this file exists to catch.
 
