@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   archive that does.
 - Linux archives record `root:root` as the owner of every file. They named the
   account that built them.
+- `golang.org/x/net` is v0.64.0, which fixes GO-2026-7051 (excessive CPU use while
+  processing internationalized host names). `govulncheck` reports the call as
+  reachable from this tool.
 
 ## [0.8.0] - 2026-11-29
 
