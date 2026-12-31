@@ -65,7 +65,7 @@ func TestCheckJob_NotFoundSaysResubmitTranscribe(t *testing.T) {
 // hard a queue of jobs can hit the project's quota (ADR-0006).
 func TestNewJobsRunsOneAtATimeInOrder(t *testing.T) {
 	jobs := NewJobs()
-	t.Cleanup(jobs.Stop)
+	t.Cleanup(func() { jobs.Stop(); jobs.Wait(5 * time.Second) })
 	var mu sync.Mutex
 	running, most := 0, 0
 	var order []int

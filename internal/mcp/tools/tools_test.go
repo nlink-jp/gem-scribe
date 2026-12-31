@@ -106,7 +106,7 @@ func buildServer(t testing.TB, resolver workdir.Resolver) (*mcptool.Server, *fak
 		t.Fatal(err)
 	}
 	jobs := NewJobs()
-	t.Cleanup(jobs.Stop)
+	t.Cleanup(func() { jobs.Stop(); jobs.Wait(5 * time.Second) })
 	if err := Register(ms, &Deps{
 		WS:         workspace.NewManager(resolver.CheckBeneath),
 		WorkDir:    resolver,
